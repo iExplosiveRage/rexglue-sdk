@@ -25,6 +25,7 @@
 #include <rex/logging.h>
 #include <rex/hook.h>
 #include <rex/types.h>
+#include <rex/system/guest_locks.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/thread_state.h>
@@ -1047,6 +1048,7 @@ uint32_t xeKeInsertQueueApc(XAPC* apc, uint32_t arg1, uint32_t arg2, uint32_t pr
 }
 
 u32 KfAcquireSpinLock_entry(mapped_u32 lock_ptr) {
+  rex::system::RegisterGuestLock(lock_ptr.guest_address(), 4);
   auto lock = reinterpret_cast<X_KSPINLOCK*>(lock_ptr.host_address());
   return xeKeKfAcquireSpinLock(current_ppc_context(), lock);
 }
@@ -1057,6 +1059,7 @@ void KfReleaseSpinLock_entry(mapped_u32 lock_ptr, u32 old_irql) {
 }
 
 void KeAcquireSpinLockAtRaisedIrql_entry(mapped_u32 lock_ptr) {
+  rex::system::RegisterGuestLock(lock_ptr.guest_address(), 4);
   auto lock = reinterpret_cast<X_KSPINLOCK*>(lock_ptr.host_address());
   xeKeKfAcquireSpinLock(current_ppc_context(), lock, false);
 }
