@@ -14,7 +14,8 @@ void GetGuestLocks(std::vector<std::pair<uint32_t, uint32_t>>& out);
 // Host writes into guest memory (rollback3): file reads land in guest buffers through host code, which
 // the game's store marks never see. The game sets a hook; the kernel calls it after such writes, on the
 // guest thread that made the call.
-// flags: 1 = lock bytes (critical section / spin lock state: belongs to every thread's timeline).
+// flags: 1 = lock bytes (critical section / spin lock state: belongs to every thread's timeline),
+//        2 = a guest thread was created (address = its start routine, length 1; nothing written).
 using HostWriteHook = void (*)(uint32_t guest_address, uint32_t length, uint32_t flags);
 void SetHostWriteHook(HostWriteHook hook);
 void NotifyHostWrite(uint32_t guest_address, uint32_t length, uint32_t flags = 0);

@@ -150,6 +150,8 @@ u32 ExCreateThread_entry(mapped_u32 handle_ptr, u32 stack_size, mapped_u32 threa
     REXKRNL_ERROR("Thread creation failed: {:08X}", result);
     return result;
   }
+  // Rollback (rollback3): a guest thread was created - flags 2, address = start routine.
+  rex::system::NotifyHostWrite(start_address.guest_address(), 1, 2);
 
   if (XSUCCEEDED(result)) {
     if (handle_ptr) {
