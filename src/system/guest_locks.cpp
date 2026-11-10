@@ -15,9 +15,9 @@ std::atomic<HostWriteHook> g_host_write_hook{nullptr};
 
 void SetHostWriteHook(HostWriteHook hook) { g_host_write_hook.store(hook); }
 
-void NotifyHostWrite(uint32_t guest_address, uint32_t length) {
+void NotifyHostWrite(uint32_t guest_address, uint32_t length, uint32_t flags) {
   if (auto hook = g_host_write_hook.load(std::memory_order_relaxed)) {
-    if (length) hook(guest_address, length);
+    if (length) hook(guest_address, length, flags);
   }
 }
 

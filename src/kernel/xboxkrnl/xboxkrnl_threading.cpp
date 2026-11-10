@@ -1048,18 +1048,18 @@ uint32_t xeKeInsertQueueApc(XAPC* apc, uint32_t arg1, uint32_t arg2, uint32_t pr
 }
 
 u32 KfAcquireSpinLock_entry(mapped_u32 lock_ptr) {
-  rex::system::RegisterGuestLock(lock_ptr.guest_address(), 4);
+  rex::system::RegisterGuestLock(lock_ptr.guest_address(), 4); rex::system::NotifyHostWrite(lock_ptr.guest_address(), 4, 1);
   auto lock = reinterpret_cast<X_KSPINLOCK*>(lock_ptr.host_address());
   return xeKeKfAcquireSpinLock(current_ppc_context(), lock);
 }
 
-void KfReleaseSpinLock_entry(mapped_u32 lock_ptr, u32 old_irql) {
+void KfReleaseSpinLock_entry(mapped_u32 lock_ptr, u32 old_irql) { rex::system::NotifyHostWrite(lock_ptr.guest_address(), 4, 1);
   auto lock = reinterpret_cast<X_KSPINLOCK*>(lock_ptr.host_address());
   xeKeKfReleaseSpinLock(current_ppc_context(), lock, old_irql);
 }
 
 void KeAcquireSpinLockAtRaisedIrql_entry(mapped_u32 lock_ptr) {
-  rex::system::RegisterGuestLock(lock_ptr.guest_address(), 4);
+  rex::system::RegisterGuestLock(lock_ptr.guest_address(), 4); rex::system::NotifyHostWrite(lock_ptr.guest_address(), 4, 1);
   auto lock = reinterpret_cast<X_KSPINLOCK*>(lock_ptr.host_address());
   xeKeKfAcquireSpinLock(current_ppc_context(), lock, false);
 }
@@ -1074,7 +1074,7 @@ u32 KeTryToAcquireSpinLockAtRaisedIrql_entry(mapped_u32 lock_ptr) {
   return 1;
 }
 
-void KeReleaseSpinLockFromRaisedIrql_entry(mapped_u32 lock_ptr) {
+void KeReleaseSpinLockFromRaisedIrql_entry(mapped_u32 lock_ptr) { rex::system::NotifyHostWrite(lock_ptr.guest_address(), 4, 1);
   auto lock = reinterpret_cast<X_KSPINLOCK*>(lock_ptr.host_address());
   xeKeKfReleaseSpinLock(current_ppc_context(), lock, 0, false);
 }

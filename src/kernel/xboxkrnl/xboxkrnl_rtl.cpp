@@ -340,7 +340,7 @@ struct X_RTL_CRITICAL_SECTION {
 static_assert_size(X_RTL_CRITICAL_SECTION, 28);
 
 void xeRtlInitializeCriticalSection(X_RTL_CRITICAL_SECTION* cs, uint32_t cs_ptr) {
-  rex::system::RegisterGuestLock(cs_ptr, sizeof(X_RTL_CRITICAL_SECTION));
+  rex::system::RegisterGuestLock(cs_ptr, sizeof(X_RTL_CRITICAL_SECTION)); rex::system::NotifyHostWrite(cs_ptr, 28, 1);
   cs->header.type = 1;      // EventSynchronizationObject (auto reset)
   cs->header.absolute = 0;  // spin count div 256
   cs->header.signal_state = 0;
@@ -358,7 +358,7 @@ X_STATUS xeRtlInitializeCriticalSectionAndSpinCount(X_RTL_CRITICAL_SECTION* cs, 
                                                     uint32_t spin_count) {
   // Spin count is rounded up to 256 intervals then packed in.
   // uint32_t spin_count_div_256 = (uint32_t)floor(spin_count / 256.0f + 0.5f);
-  rex::system::RegisterGuestLock(cs_ptr, sizeof(X_RTL_CRITICAL_SECTION));
+  rex::system::RegisterGuestLock(cs_ptr, sizeof(X_RTL_CRITICAL_SECTION)); rex::system::NotifyHostWrite(cs_ptr, 28, 1);
   uint32_t spin_count_div_256 = (spin_count + 255) >> 8;
   if (spin_count_div_256 > 255) {
     spin_count_div_256 = 255;
@@ -380,7 +380,7 @@ u32 RtlInitializeCriticalSectionAndSpinCount_entry(ppc_ptr_t<X_RTL_CRITICAL_SECT
 }
 
 void RtlEnterCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
-  rex::system::RegisterGuestLock(cs.guest_address(), sizeof(X_RTL_CRITICAL_SECTION));
+  rex::system::RegisterGuestLock(cs.guest_address(), sizeof(X_RTL_CRITICAL_SECTION)); rex::system::NotifyHostWrite(cs.guest_address(), 28, 1);
   uint32_t cur_thread = XThread::GetCurrentThread()->guest_object();
   uint32_t spin_count = cs->header.absolute * 256;
 
@@ -412,7 +412,7 @@ void RtlEnterCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
 }
 
 u32 RtlTryEnterCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
-  rex::system::RegisterGuestLock(cs.guest_address(), sizeof(X_RTL_CRITICAL_SECTION));
+  rex::system::RegisterGuestLock(cs.guest_address(), sizeof(X_RTL_CRITICAL_SECTION)); rex::system::NotifyHostWrite(cs.guest_address(), 28, 1);
   uint32_t thread = XThread::GetCurrentThread()->guest_object();
 
   if (rex::thread::atomic_cas(-1, 0, &cs->lock_count)) {
@@ -431,7 +431,7 @@ u32 RtlTryEnterCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
   return 0;
 }
 
-void RtlLeaveCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
+void RtlLeaveCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) { rex::system::NotifyHostWrite(cs.guest_address(), 28, 1);
   assert_true(cs->owning_thread == XThread::GetCurrentThread()->guest_object());
 
   // Drop recursion count - if it isn't zero we still have the lock.
