@@ -12,6 +12,7 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <rex/system/guest_locks.h>
 #include <rex/filesystem/device.h>
 #include <rex/kernel/xboxkrnl/private.h>
 #include <rex/logging.h>
@@ -220,6 +221,8 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
         io_status_block->status = result;
         io_status_block->information = bytes_read;
       }
+      rex::system::NotifyHostWrite(buffer.guest_address(), bytes_read);
+      if (io_status_block) rex::system::NotifyHostWrite(io_status_block.guest_address(), 8);
 
       // Queue the APC callback. It must be delivered via the APC mechanism even
       // though were are completing immediately.
@@ -323,6 +326,12 @@ u32 NtReadFileScatter_entry(u32 file_handle, u32 event_handle, mapped_void apc_r
         io_status_block->status = result;
         io_status_block->information = bytes_read;
       }
+      for (uint32_t off = 0, k = 0; off < bytes_read; off += 4096, ++k) {
+        const uint32_t page = rex::memory::load_and_swap<uint32_t>(
+            REX_KERNEL_MEMORY()->TranslateVirtual<const uint8_t*>(segment_array.guest_address() + 4 * k));
+        rex::system::NotifyHostWrite(page, std::min<uint32_t>(4096, bytes_read - off));
+      }
+      if (io_status_block) rex::system::NotifyHostWrite(io_status_block.guest_address(), 8);
 
       // Queue the APC callback. It must be delivered via the APC mechanism even
       // though were are completing immediately.

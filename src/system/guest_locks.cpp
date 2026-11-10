@@ -1,5 +1,6 @@
 // Guest lock registry (see rex/system/guest_locks.h).
 
+#include <atomic>
 #include <mutex>
 #include <unordered_map>
 
@@ -9,7 +10,16 @@ namespace rex::system {
 namespace {
 std::mutex g_mutex;
 std::unordered_map<uint32_t, uint32_t> g_locks;
+std::atomic<HostWriteHook> g_host_write_hook{nullptr};
 }  // namespace
+
+void SetHostWriteHook(HostWriteHook hook) { g_host_write_hook.store(hook); }
+
+void NotifyHostWrite(uint32_t guest_address, uint32_t length) {
+  if (auto hook = g_host_write_hook.load(std::memory_order_relaxed)) {
+    if (length) hook(guest_address, length);
+  }
+}
 
 void RegisterGuestLock(uint32_t guest_address, uint32_t size) {
   std::lock_guard<std::mutex> lock(g_mutex);
