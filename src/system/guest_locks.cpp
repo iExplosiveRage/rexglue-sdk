@@ -26,6 +26,10 @@ void RegisterGuestLock(uint32_t guest_address, uint32_t size) {
   g_locks.try_emplace(guest_address, size);
 }
 
+std::atomic<bool> g_native_reuse{false};
+void SetNativeObjectReuse(bool on) { g_native_reuse.store(on); }
+bool NativeObjectReuse() { return g_native_reuse.load(std::memory_order_relaxed); }
+
 void GetGuestLocks(std::vector<std::pair<uint32_t, uint32_t>>& out) {
   std::lock_guard<std::mutex> lock(g_mutex);
   out.assign(g_locks.begin(), g_locks.end());

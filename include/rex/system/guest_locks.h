@@ -19,4 +19,12 @@ void GetGuestLocks(std::vector<std::pair<uint32_t, uint32_t>>& out);
 using HostWriteHook = void (*)(uint32_t guest_address, uint32_t length, uint32_t flags);
 void SetHostWriteHook(HostWriteHook hook);
 void NotifyHostWrite(uint32_t guest_address, uint32_t length, uint32_t flags = 0);
+
+// Guest kernel objects the XDK initializes inline (events, semaphores, mutants: no KeInitialize call) get their
+// host object on first use, its handle stashed in the guest header. A rollback rewind can bring back the header
+// as the guest wrote it (no handle) while a live thread still waits on the host object: the next use would make a
+// SECOND host object and the waiter never wakes (rollback3: the render hand-off froze the screen). With reuse on,
+// a header without a handle at an address that already has a live host object of that kind gets that object back.
+void SetNativeObjectReuse(bool on);
+bool NativeObjectReuse();
 }  // namespace rex::system

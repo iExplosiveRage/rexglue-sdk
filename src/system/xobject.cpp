@@ -10,9 +10,13 @@
  */
 
 #include <vector>
+#include <atomic>
+#include <mutex>
+#include <unordered_map>
 
 #include <rex/chrono/clock.h>
 #include <rex/stream.h>
+#include <rex/system/guest_locks.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/util/string_utils.h>  // For TranslateAnsiStringAddress
 #include <rex/system/xobject.h>
@@ -367,6 +371,10 @@ void XObject::SetNativePointer(uint32_t native_ptr, bool uninitialized) {
   guest_object_ptr_ = native_ptr;
 }
 
+// rollback3: guest address of a natively created object -> (handle, type) (rex::system::NativeObjectReuse)
+static std::mutex g_native_by_address_mutex;
+static std::unordered_map<uint32_t, std::pair<uint32_t, int32_t>> g_native_by_address;
+
 object_ref<XObject> XObject::GetNativeObject(KernelState* kernel_state, void* native_ptr,
                                              int32_t as_type) {
   assert_not_null(native_ptr);
@@ -397,6 +405,25 @@ object_ref<XObject> XObject::GetNativeObject(KernelState* kernel_state, void* na
     // TODO(benvanik): assert nothing has been changed in the struct.
     return object;
   } else {
+    // rollback3: the host object this guest address already has (see rex::system::NativeObjectReuse)
+    const uint32_t guest_address = kernel_state->memory()->HostToGuestVirtual(native_ptr);
+    if (rex::system::NativeObjectReuse()) {
+      std::lock_guard<std::mutex> lock(g_native_by_address_mutex);
+      auto it = g_native_by_address.find(guest_address);
+      if (it != g_native_by_address.end() && it->second.second == as_type) {
+        auto object = kernel_state->object_table()->LookupObject<XObject>(it->second.first);
+        if (object) {
+          static std::atomic<int> logged{0};
+          if (logged.fetch_add(1) < 32) {
+            REXSYS_WARN("[RB2] guest object {:08X} (type {}) lost its handle (a rewind): host object {:08X} reused",
+                        guest_address, as_type, it->second.first);
+          }
+          StashHandle(header, it->second.first);
+          rex::system::NotifyHostWrite(guest_address, 16, 1);
+          return object;
+        }
+      }
+    }
     // First use, create new.
     // https://www.nirsoft.net/kernel_struct/vista/KOBJECTS.html
     XObject* object = nullptr;
@@ -443,6 +470,11 @@ object_ref<XObject> XObject::GetNativeObject(KernelState* kernel_state, void* na
     // Stash pointer in struct.
     // FIXME: This assumes the object contains a dispatch header (some don't!)
     StashHandle(header, object->handle());
+    rex::system::NotifyHostWrite(guest_address, 16, 1);  // rollback3: host bytes in a guest header
+    {
+      std::lock_guard<std::mutex> lock(g_native_by_address_mutex);
+      g_native_by_address[guest_address] = {object->handle(), as_type};
+    }
 
     return object_ref<XObject>(object);
   }

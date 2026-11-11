@@ -10,6 +10,8 @@
  */
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cinttypes>
 #include <cmath>
 #include <cstring>
@@ -82,6 +84,20 @@ REXCVAR_DEFINE_BOOL(async_shader_compilation, true, "GPU",
                     "threads. This reduces stutter but may cause brief visual artifacts while "
                     "pipelines are being prepared.")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+
+
+#include <rex/system/guest_locks.h>
+namespace rex::graphics {
+// rollback3: GPU writes into guest memory (fences, write-backs, packets the native renderer turns into NOPs) are
+// host writes the game's store marks never see - noted like file reads, so a rollback rewind keeps them live
+// (on the other thread's timeline) instead of restoring the bytes the guest last wrote there.
+inline void NoteGpuWrite(uint32_t physical, uint32_t length) {
+  physical &= 0x1FFFFFFF;
+  rex::system::NotifyHostWrite(0xA0000000u | physical, length, 0);
+  rex::system::NotifyHostWrite(0xC0000000u | physical, length, 0);
+  rex::system::NotifyHostWrite(0xE0000000u + physical, length, 0);
+}
+}  // namespace rex::graphics
 
 namespace rex::graphics {
 
@@ -301,7 +317,7 @@ void CommandProcessor::WorkerThreadMain() {
     //     that many indices.
     if (read_ptr_writeback_ptr_) {
       memory::store_and_swap<uint32_t>(memory_->TranslatePhysical(read_ptr_writeback_ptr_),
-                                       read_ptr_index_);
+                                       read_ptr_index_); rex::graphics::NoteGpuWrite(read_ptr_writeback_ptr_, 4);
     }
 
     // FIXME: We're supposed to process the WAIT_UNTIL register at this point,
@@ -432,7 +448,7 @@ void CommandProcessor::WriteRegister(uint32_t index, uint32_t value) {
       // Enabled - write to address.
       uint32_t scratch_addr = regs.values[XE_GPU_REG_SCRATCH_ADDR];
       uint32_t mem_addr = scratch_addr + (scratch_reg * 4);
-      memory::store_and_swap<uint32_t>(memory_->TranslatePhysical(mem_addr), value);
+      memory::store_and_swap<uint32_t>(memory_->TranslatePhysical(mem_addr), value); rex::graphics::NoteGpuWrite(mem_addr, 4);
     }
   } else {
     switch (index) {
@@ -1145,6 +1161,26 @@ bool CommandProcessor::WaitRegMemMatches(uint32_t wait_info, uint32_t poll_reg_a
       break;
   }
   *value_out = value;
+  // rollback3 diagnostics: the same wait unmet for 2 s (a guest value the GPU waits for that never comes)
+  {
+    static std::atomic<uint64_t> since_ns{0};
+    static std::atomic<uint32_t> key{0};
+    static std::atomic<int> logged{0};
+    const uint64_t now_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now().time_since_epoch())
+                                         .count());
+    const uint32_t k = poll_reg_addr ^ (ref * 2654435761u) ^ wait_info;
+    if (matched) {
+      since_ns.store(0, std::memory_order_relaxed);
+    } else if (key.exchange(k, std::memory_order_relaxed) != k || !since_ns.load(std::memory_order_relaxed)) {
+      since_ns.store(now_ns, std::memory_order_relaxed);
+    } else if (now_ns - since_ns.load(std::memory_order_relaxed) > 2'000'000'000ull && logged.load() < 8) {
+      since_ns.store(now_ns, std::memory_order_relaxed);
+      ++logged;
+      REXGPU_ERROR("GPU: WAIT_REG_MEM unmet for 2 s: {} {:08X} function {} ref {:08X} mask {:08X} value {:08X}",
+                   is_memory ? "memory" : "register", poll_reg_addr, wait_info & 7, ref, mask, value);
+    }
+  }
   return matched;
 }
 
@@ -1187,7 +1223,7 @@ bool CommandProcessor::ExecutePacketType3_REG_TO_MEM(memory::RingBuffer* reader,
   auto endianness = static_cast<xenos::Endian>(mem_addr & 0x3);
   mem_addr &= ~0x3;
   reg_val = GpuSwap(reg_val, endianness);
-  memory::store(memory_->TranslatePhysical(mem_addr), reg_val);
+  memory::store(memory_->TranslatePhysical(mem_addr), reg_val); rex::graphics::NoteGpuWrite(mem_addr, 4);
 
   return true;
 }
@@ -1201,7 +1237,7 @@ bool CommandProcessor::ExecutePacketType3_MEM_WRITE(memory::RingBuffer* reader, 
     auto endianness = static_cast<xenos::Endian>(write_addr & 0x3);
     auto addr = write_addr & ~0x3;
     write_data = GpuSwap(write_data, endianness);
-    memory::store(memory_->TranslatePhysical(addr), write_data);
+    memory::store(memory_->TranslatePhysical(addr), write_data); rex::graphics::NoteGpuWrite(addr, 4);
     write_addr += 4;
   }
 
@@ -1262,7 +1298,7 @@ bool CommandProcessor::ExecutePacketType3_COND_WRITE(memory::RingBuffer* reader,
       auto endianness = static_cast<xenos::Endian>(write_reg_addr & 0x3);
       write_reg_addr &= ~0x3;
       write_data = GpuSwap(write_data, endianness);
-      memory::store(memory_->TranslatePhysical(write_reg_addr), write_data);
+      memory::store(memory_->TranslatePhysical(write_reg_addr), write_data); rex::graphics::NoteGpuWrite(write_reg_addr, 4);
     } else {
       // Register.
       WriteRegister(write_reg_addr, write_data);
@@ -1307,7 +1343,7 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_SHD(memory::RingBuffer* re
   auto endianness = static_cast<xenos::Endian>(address & 0x3);
   address &= ~0x3;
   data_value = GpuSwap(data_value, endianness);
-  memory::store(memory_->TranslatePhysical(address), data_value);
+  memory::store(memory_->TranslatePhysical(address), data_value); rex::graphics::NoteGpuWrite(address, 4);
   return true;
 }
 
@@ -1335,7 +1371,7 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_EXT(memory::RingBuffer* re
   };
   assert_true(endianness == xenos::Endian::k8in16);
   memory::copy_and_swap_16_unaligned(memory_->TranslatePhysical(address), extents,
-                                     rex::countof(extents));
+                                     rex::countof(extents)); rex::graphics::NoteGpuWrite(address, 12);
   return true;
 }
 

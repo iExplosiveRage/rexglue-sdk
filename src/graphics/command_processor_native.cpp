@@ -27,6 +27,20 @@
 #include <rex/memory/ring_buffer.h>
 #include <rex/system/xthread.h>
 
+
+#include <rex/system/guest_locks.h>
+namespace rex::graphics {
+// rollback3: GPU writes into guest memory (fences, write-backs, packets the native renderer turns into NOPs) are
+// host writes the game's store marks never see - noted like file reads, so a rollback rewind keeps them live
+// (on the other thread's timeline) instead of restoring the bytes the guest last wrote there.
+inline void NoteGpuWrite(uint32_t physical, uint32_t length) {
+  physical &= 0x1FFFFFFF;
+  rex::system::NotifyHostWrite(0xA0000000u | physical, length, 0);
+  rex::system::NotifyHostWrite(0xC0000000u | physical, length, 0);
+  rex::system::NotifyHostWrite(0xE0000000u + physical, length, 0);
+}
+}  // namespace rex::graphics
+
 namespace rex::graphics {
 
 using namespace rex::graphics::xenos;
@@ -311,12 +325,12 @@ bool CommandProcessor::ExecuteScope(uint32_t physical, uint32_t dwords,
     uint32_t pos = run_start;
     while (length) {
       if (length == 1) {
-        memory::store_and_swap<uint32_t>(host + pos * 4, MakePacketType2());
+        memory::store_and_swap<uint32_t>(host + pos * 4, MakePacketType2()); rex::graphics::NoteGpuWrite(physical + pos * 4, 4);
         break;
       }
       uint32_t count = std::min(length - 1, uint32_t(0x4000));
       memory::store_and_swap<uint32_t>(host + pos * 4,
-                                       MakePacketType3(PM4_NOP, uint16_t(count)));
+                                       MakePacketType3(PM4_NOP, uint16_t(count))); rex::graphics::NoteGpuWrite(physical + pos * 4, 4);
       pos += 1 + count;
       length -= 1 + count;
     }
@@ -570,7 +584,7 @@ void CommandProcessor::NativeDispatchInterrupt(uint32_t cpu_mask, bool on_worker
     }
   }
   if (callback_copy) {
-    memory::store_and_swap<uint32_t>(callback_copy, 0);
+    memory::store_and_swap<uint32_t>(callback_copy, 0); rex::graphics::NoteGpuWrite(0, 0);
     REXGPU_ERROR("Native renderer: INTERRUPT with the callback already 0x0BADF00D, dispatched "
                  "without it");
   }
@@ -643,7 +657,7 @@ system::NativeDrainState CommandProcessor::NativeDrain(bool on_worker, bool* adv
         read_ptr_index_ = (pos + packet_dwords) % size_dwords;
         if (read_ptr_writeback_ptr_) {
           memory::store_and_swap<uint32_t>(memory_->TranslatePhysical(read_ptr_writeback_ptr_),
-                                           read_ptr_index_);
+                                           read_ptr_index_); rex::graphics::NoteGpuWrite(read_ptr_writeback_ptr_, 4);
         }
       } else {
         native_ib_stack_[native_ib_depth_ - 1].pos = pos + packet_dwords;
