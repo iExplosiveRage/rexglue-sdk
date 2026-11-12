@@ -37,7 +37,8 @@ inline void NoteGpuWrite(uint32_t physical, uint32_t length) {
   physical &= 0x1FFFFFFF;
   rex::system::NotifyHostWrite(0xA0000000u | physical, length, 0);
   rex::system::NotifyHostWrite(0xC0000000u | physical, length, 0);
-  rex::system::NotifyHostWrite(0xE0000000u + physical, length, 0);
+  // the 4 KB view maps physical + 0x1000 (xmemory.cpp map_info)
+  if (physical >= 0x1000u) rex::system::NotifyHostWrite(0xE0000000u + (physical - 0x1000u), length, 0);
 }
 }  // namespace rex::graphics
 
