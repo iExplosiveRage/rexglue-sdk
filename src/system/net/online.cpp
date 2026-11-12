@@ -1950,6 +1950,18 @@ void OnGameSocketClosed() {
   Service::Get().SocketClosed();
 }
 
+// Set by the game when a match can't go on (rollback desync): the game's own datagrams to and from the peer
+// are dropped, so its session layer sees a lost connection and leaves by itself. The side channel still works.
+std::atomic<bool> g_game_traffic_blocked{false};
+
+void BlockGameTraffic(bool on) {
+  if (g_game_traffic_blocked.exchange(on) != on) {
+    REXLOG_WARN("[Online] the game's own traffic to the peer is {}", on ? "blocked (the session will drop)" : "open again");
+  }
+}
+
+bool GameTrafficBlocked() { return g_game_traffic_blocked.load(); }
+
 bool SendTo(uint16_t src_port, uint32_t dst_ip, uint16_t dst_port, const uint8_t* data,
             size_t size) {
   if (!IsLobbyMode()) {
@@ -1965,11 +1977,24 @@ bool SendTo(uint16_t src_port, uint32_t dst_ip, uint16_t dst_port, const uint8_t
   if (!IsVirtualIp(dst_ip)) {
     return false;
   }
+  if (g_game_traffic_blocked.load()) {
+    return true;  // dropped (see BlockGameTraffic)
+  }
   return Transport::Get().Send(src_port, dst_ip, dst_port, data, size);
 }
 
 bool RecvFrom(uint16_t dst_port, Datagram* out) {
   if (!IsLobbyMode()) {
+    return false;
+  }
+  if (g_game_traffic_blocked.load()) {
+    Datagram drop;
+    while (Transport::Get().Recv(dst_port, &drop)) {
+      if (drop.from_ip == Service::Get().vip() || drop.from_ip == 0x7F000001u) {
+        *out = std::move(drop);  // our own loop-back ("player left") still arrives
+        return true;
+      }
+    }
     return false;
   }
   return Transport::Get().Recv(dst_port, out);
@@ -2015,6 +2040,7 @@ void OnJoinCreate(const uint8_t* session_info) {
 }
 
 void OnSessionDelete() {
+  BlockGameTraffic(false);
   Service::Get().SessionDelete();
 }
 

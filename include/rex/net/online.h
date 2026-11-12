@@ -158,4 +158,10 @@ void SetGameSideHandler(std::function<void(uint8_t kind, const uint8_t* body, si
 /// Smoothed round trip time to the session's peer (ms), 0 when unknown.
 uint32_t PeerRttMs();
 
+/// Drops the game's own datagrams to and from the peer (not the side channel), so the guest's session layer
+/// sees a lost connection and leaves the session by itself - for a match that can't go on (a rollback
+/// desync). Cleared when the session is deleted.
+void BlockGameTraffic(bool on);
+bool GameTrafficBlocked();
+
 }  // namespace rex::net::online
