@@ -10,6 +10,7 @@
  */
 
 #include <rex/graphics/graphics_system.h>
+#include <rex/system/guest_locks.h>
 
 #include <algorithm>
 #include <atomic>
@@ -481,6 +482,8 @@ void GraphicsSystem::DispatchInterruptCallback(uint32_t source, uint32_t cpu) {
   //          interrupt_callback_, source, cpu);
 
   uint64_t args[] = {source, interrupt_callback_data_};
+  std::unique_lock<std::recursive_mutex> gate;  // rollback3: not while a rewind restores guest memory
+  if (rex::system::InterruptGateOn()) gate = std::unique_lock<std::recursive_mutex>(rex::system::InterruptGate());
   function_dispatcher_->ExecuteInterrupt(thread->thread_state(), interrupt_callback_, args,
                                          rex::countof(args));
 }
@@ -512,8 +515,12 @@ uint32_t GraphicsSystem::DispatchInterruptOnGuestThread(uint32_t source, uint32_
   const uint8_t saved_cpu = thread->active_cpu();
   thread->SetGuestActiveCpu(uint8_t(cpu));
   uint64_t args[] = {source, interrupt_callback_data_};
-  function_dispatcher_->ExecuteInterrupt(thread->thread_state(), interrupt_callback_, args,
-                                         rex::countof(args));
+  {
+    std::unique_lock<std::recursive_mutex> gate;  // rollback3: not while a rewind restores guest memory
+    if (rex::system::InterruptGateOn()) gate = std::unique_lock<std::recursive_mutex>(rex::system::InterruptGate());
+    function_dispatcher_->ExecuteInterrupt(thread->thread_state(), interrupt_callback_, args,
+                                           rex::countof(args));
+  }
   thread->SetGuestActiveCpu(saved_cpu);
   std::memcpy(context, &saved_context, sizeof(PPCContext));
   constexpr uint32_t kHostFpGuestBits = ppc::FPSCRRegister::GuestMask;

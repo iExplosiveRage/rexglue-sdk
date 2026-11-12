@@ -30,6 +30,14 @@ std::atomic<bool> g_native_reuse{false};
 void SetNativeObjectReuse(bool on) { g_native_reuse.store(on); }
 bool NativeObjectReuse() { return g_native_reuse.load(std::memory_order_relaxed); }
 
+std::atomic<bool> g_interrupt_gate_on{false};
+void SetInterruptGate(bool on) { g_interrupt_gate_on.store(on); }
+bool InterruptGateOn() { return g_interrupt_gate_on.load(std::memory_order_relaxed); }
+std::recursive_mutex& InterruptGate() {
+  static std::recursive_mutex gate;
+  return gate;
+}
+
 void GetGuestLocks(std::vector<std::pair<uint32_t, uint32_t>>& out) {
   std::lock_guard<std::mutex> lock(g_mutex);
   out.assign(g_locks.begin(), g_locks.end());

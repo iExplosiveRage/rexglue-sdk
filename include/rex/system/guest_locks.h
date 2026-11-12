@@ -4,6 +4,7 @@
 // rewound.
 
 #include <cstdint>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -27,4 +28,12 @@ void NotifyHostWrite(uint32_t guest_address, uint32_t length, uint32_t flags = 0
 // a header without a handle at an address that already has a live host object of that kind gets that object back.
 void SetNativeObjectReuse(bool on);
 bool NativeObjectReuse();
+
+// rollback3: the GPU's interrupt callbacks run guest code on their own (vblank, swap done); while a rollback rewind
+// restores guest memory they must not run (they read half-restored state: a NULL function pointer crashed the GPU
+// worker). With the gate on, the dispatch holds InterruptGate() around the callback; the rewind holds it while it
+// restores.
+void SetInterruptGate(bool on);
+bool InterruptGateOn();
+std::recursive_mutex& InterruptGate();
 }  // namespace rex::system
