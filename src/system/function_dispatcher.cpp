@@ -35,8 +35,11 @@ FunctionDispatcher* GetBoundFunctionDispatcher() {
 }  // namespace
 
 static void InvalidFunctionTrap(PPCContext& ctx, uint8_t* /*base*/) {
-  REX_FATAL("Call to invalid or unregistered function at guest address 0x{:08X}",
-            ctx.last_indirect_target);
+  // the caller (lr) and the usual object registers say where the bad pointer came from
+  REX_FATAL("Call to invalid or unregistered function at guest address 0x{:08X} (lr {:08X} r1 {:08X} r3 {:08X} "
+            "r4 {:08X} r5 {:08X} r11 {:08X} r28 {:08X} r29 {:08X} r30 {:08X} r31 {:08X})",
+            ctx.last_indirect_target, uint32_t(ctx.lr), ctx.r1.u32, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32,
+            ctx.r11.u32, ctx.r28.u32, ctx.r29.u32, ctx.r30.u32, ctx.r31.u32);
 }
 
 PPCFunc* ResolveIndirectFunction(uint32_t guest_address) {
