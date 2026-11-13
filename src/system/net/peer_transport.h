@@ -164,6 +164,10 @@ class Transport {
     int sim_latency_ms = 0;
     int sim_jitter_ms = 0;
     int sim_loss_pct = 0;
+    // test: every sim_spike_every_ms a lag spike of sim_spike_ms (packets sent in it wait until it ends), every
+    // sim_burst_every_ms a burst of sim_burst_ms in which every packet is lost
+    int sim_spike_every_ms = 0, sim_spike_ms = 0;
+    int sim_burst_every_ms = 0, sim_burst_ms = 0;
   };
   void SetOptions(const Options& options);
 

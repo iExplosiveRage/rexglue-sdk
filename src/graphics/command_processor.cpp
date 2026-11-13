@@ -279,21 +279,12 @@ void CommandProcessor::WorkerThreadMain() {
         thread_state.write_ptr.store(write_ptr_index, std::memory_order_relaxed);
         rex::perf::SetGpuThreadWhere(rex::perf::GpuThreadWhere::kIdle);
       }
-      // We've run out of commands to execute.
-      // We spin here waiting for new ones, as the overhead of waiting on our
-      // event is too high.
+      // We've run out of commands to execute: wait for the write pointer event (upstream ecf56926: waiting for
+      // work instead of spinning; the event is set whenever the write pointer moves).
       PrepareForWait();
-      uint32_t loop_count = 0;
       do {
-        // If we spin around too much, revert to a "low-power" state.
-        if (loop_count > 500) {
-          const int wait_time_ms = 5;
-          rex::thread::Wait(write_ptr_index_event_.get(), true,
-                            std::chrono::milliseconds(wait_time_ms));
-        }
-
-        rex::thread::MaybeYield();
-        loop_count++;
+        const int wait_time_ms = 5;
+        rex::thread::Wait(write_ptr_index_event_.get(), true, std::chrono::milliseconds(wait_time_ms));
         write_ptr_index = write_ptr_index_.load();
       } while (worker_running_ && pending_fns_.empty() &&
                (write_ptr_index == 0xBAADF00D || read_ptr_index_ == write_ptr_index));
@@ -1074,6 +1065,19 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
 
   bool matched = false;
   bool waited = false;
+  // upstream ecf56926: back off instead of yielding in a tight loop (16 yields, then sleeps of 50 us doubling to 1 ms)
+  uint32_t attempts = 0;
+  const auto back_off = [&attempts] {
+    constexpr uint32_t kYields = 16;
+    constexpr uint32_t kLongestSleepMicroseconds = 1000;
+    if (attempts < kYields) {
+      rex::thread::MaybeYield();
+    } else {
+      const uint32_t doublings = std::min<uint32_t>(attempts - kYields, 5);
+      rex::thread::Sleep(std::chrono::microseconds(std::min<uint32_t>(kLongestSleepMicroseconds, 50u << doublings)));
+    }
+    ++attempts;
+  };
   do {
     uint32_t value = 0;
     matched = WaitRegMemMatches(wait_info, poll_reg_addr, ref, mask, &value);
@@ -1095,7 +1099,7 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
         PrepareForWait();
         if (!REXCVAR_GET(vsync)) {
           // User wants it fast and dangerous.
-          rex::thread::MaybeYield();
+          back_off();
         } else {
           rex::thread::Sleep(std::chrono::milliseconds(wait / 0x100));
         }
@@ -1107,7 +1111,10 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
           return false;
         }
       } else {
-        rex::thread::MaybeYield();
+        back_off();
+        if (!worker_running_) {
+          return false;
+        }
       }
     }
   } while (!matched);

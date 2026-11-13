@@ -92,6 +92,10 @@ REXCVAR_DEFINE_INT32(online_sim_jitter_ms, 0, "Online",
                      "Test: plus a random 0..N ms per packet.");
 REXCVAR_DEFINE_INT32(online_sim_loss_pct, 0, "Online",
                      "Test: drop this percentage of outgoing online packets.");
+REXCVAR_DEFINE_STRING(online_sim_spike, "", "Online",
+                      "Test: lag spikes <every ms>:<length ms> - outgoing packets sent in a spike wait until it ends.");
+REXCVAR_DEFINE_STRING(online_sim_burst, "", "Online",
+                      "Test: burst loss <every ms>:<length ms> - every outgoing packet in a burst is lost.");
 REXCVAR_DEFINE_INT32(online_debug_connect_delay_ms, 0, "Online",
                      "Test: report the local ICE connection this many ms late (the peer's first "
                      "frames then arrive before it, as on real networks).");
@@ -1396,7 +1400,18 @@ class Service {
     transport.sim_latency_ms = std::max(0, REXCVAR_GET(online_sim_latency_ms));
     transport.sim_jitter_ms = std::max(0, REXCVAR_GET(online_sim_jitter_ms));
     transport.sim_loss_pct = std::clamp(REXCVAR_GET(online_sim_loss_pct), 0, 100);
+    auto every_len = [](const std::string& v, int* every, int* len) {
+      const size_t c = v.find(':');
+      if (c == std::string::npos) return;
+      *every = std::max(0, std::atoi(v.substr(0, c).c_str()));
+      *len = std::max(0, std::atoi(v.substr(c + 1).c_str()));
+    };
+    every_len(REXCVAR_GET(online_sim_spike), &transport.sim_spike_every_ms, &transport.sim_spike_ms);
+    every_len(REXCVAR_GET(online_sim_burst), &transport.sim_burst_every_ms, &transport.sim_burst_ms);
     Transport::Get().SetOptions(transport);
+    if (transport.sim_spike_every_ms || transport.sim_burst_every_ms)
+      REXSYS_WARN("[OnlineLink] sim spikes {} ms every {} ms, bursts {} ms every {} ms", transport.sim_spike_ms,
+                  transport.sim_spike_every_ms, transport.sim_burst_ms, transport.sim_burst_every_ms);
     REXSYS_INFO("[OnlineLink] redundancy={} delays={} sim latency={} jitter={} loss={}%",
                 transport.redundancy, REXCVAR_GET(online_redundancy_delays_ms),
                 transport.sim_latency_ms, transport.sim_jitter_ms, transport.sim_loss_pct);

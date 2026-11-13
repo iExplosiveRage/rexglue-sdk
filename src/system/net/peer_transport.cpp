@@ -823,6 +823,18 @@ void Transport::DispatchGameSide(uint8_t kind, const uint8_t* body, size_t size)
   }
 }
 
+// test: lag spikes / burst loss (Options::sim_spike_*, sim_burst_*). Returns false when the packet is lost in a
+// burst; adds the wait until a spike ends to delay_us.
+bool SimWindows(const Transport::Options& o, int64_t* delay_us) {
+  const int64_t now_ms = NowUs() / 1000;
+  if (o.sim_burst_every_ms > 0 && o.sim_burst_ms > 0 && now_ms % o.sim_burst_every_ms < o.sim_burst_ms) return false;
+  if (o.sim_spike_every_ms > 0 && o.sim_spike_ms > 0) {
+    const int64_t in = now_ms % o.sim_spike_every_ms;
+    if (in < o.sim_spike_ms) *delay_us += (o.sim_spike_ms - in) * 1000;
+  }
+  return true;
+}
+
 void Transport::SendWire(const std::shared_ptr<Peer>& peer, std::vector<uint8_t> frame,
                          int64_t delay_us, bool copy) {
   if (!peer) {
@@ -834,6 +846,10 @@ void Transport::SendWire(const std::shared_ptr<Peer>& peer, std::vector<uint8_t>
     latency = options_.sim_latency_ms;
     jitter = options_.sim_jitter_ms;
     loss = options_.sim_loss_pct;
+    if (!SimWindows(options_, &delay_us)) {
+      peer->CountSimDrop();
+      return;
+    }
   }
   if (frame.size() && frame[0] == 1) {
     peer->CountOut(copy);
@@ -879,13 +895,18 @@ void Transport::SendWire(const std::shared_ptr<Peer>& peer, std::vector<uint8_t>
 void Transport::SendWireDeferred(std::weak_ptr<Peer> peer, Peer* raw,
                                  std::vector<uint8_t> frame) {
   int latency, jitter, loss;
+  int64_t delay_us = 0;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     latency = options_.sim_latency_ms;
     jitter = options_.sim_jitter_ms;
     loss = options_.sim_loss_pct;
+    if (!SimWindows(options_, &delay_us)) {
+      raw->CountSimDrop();
+      return;
+    }
   }
-  int64_t delay_us = int64_t(latency) * 1000;
+  delay_us += int64_t(latency) * 1000;
   if (loss > 0 || jitter > 0) {
     std::lock_guard<std::mutex> lock(rng_mutex_);
     auto next = [this] {
