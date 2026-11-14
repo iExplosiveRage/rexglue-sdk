@@ -21,7 +21,11 @@ void NotifyHostWrite(uint32_t guest_address, uint32_t length, uint32_t flags) {
   }
 }
 
+std::atomic<bool> g_registry_on{false};
+void SetGuestLockRegistry(bool on) { g_registry_on.store(on); }
+
 void RegisterGuestLock(uint32_t guest_address, uint32_t size) {
+  if (!g_registry_on.load(std::memory_order_relaxed)) return;
   std::lock_guard<std::mutex> lock(g_mutex);
   g_locks.try_emplace(guest_address, size);
 }

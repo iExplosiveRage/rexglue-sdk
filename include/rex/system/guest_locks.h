@@ -9,6 +9,9 @@
 #include <vector>
 
 namespace rex::system {
+// Registration costs a global mutex + a hash lookup on EVERY critical section / spin lock entry: off until a
+// rollback engine needs the registry (SetGuestLockRegistry(true)) - with rollback off the game paid ~15 % CPU.
+void SetGuestLockRegistry(bool on);
 void RegisterGuestLock(uint32_t guest_address, uint32_t size);
 void GetGuestLocks(std::vector<std::pair<uint32_t, uint32_t>>& out);
 
