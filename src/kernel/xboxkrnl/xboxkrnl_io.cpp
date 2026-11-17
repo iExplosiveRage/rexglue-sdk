@@ -221,7 +221,7 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
         io_status_block->status = result;
         io_status_block->information = bytes_read;
       }
-      rex::system::NotifyHostWrite(buffer.guest_address(), bytes_read);
+      rex::system::NotifyHostWrite(buffer.guest_address(), bytes_read, 4);  // 4 = file data (rollback: written once)
       if (io_status_block) rex::system::NotifyHostWrite(io_status_block.guest_address(), 8);
 
       // Queue the APC callback. It must be delivered via the APC mechanism even
@@ -329,7 +329,7 @@ u32 NtReadFileScatter_entry(u32 file_handle, u32 event_handle, mapped_void apc_r
       for (uint32_t off = 0, k = 0; off < bytes_read; off += 4096, ++k) {
         const uint32_t page = rex::memory::load_and_swap<uint32_t>(
             REX_KERNEL_MEMORY()->TranslateVirtual<const uint8_t*>(segment_array.guest_address() + 4 * k));
-        rex::system::NotifyHostWrite(page, std::min<uint32_t>(4096, bytes_read - off));
+        rex::system::NotifyHostWrite(page, std::min<uint32_t>(4096, bytes_read - off), 4);
       }
       if (io_status_block) rex::system::NotifyHostWrite(io_status_block.guest_address(), 8);
 
