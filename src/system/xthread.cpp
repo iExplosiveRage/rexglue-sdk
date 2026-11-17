@@ -903,7 +903,12 @@ void XThread::SetActiveCpu(uint8_t cpu_index) {
       thread_->set_affinity_mask(uint64_t(1) << cpu_index);
     }
   } else {
-    REXSYS_WARN("Too few processor cores - scheduling will be wonky");
+    // Once (upstream rexglue SDK 2fe071ce): this runs for every GPU interrupt dispatched from a host thread, and the
+    // log flushes at this level - a PC with fewer than 6 logical processors wrote a line per vblank / swap.
+    static std::atomic<bool> warned{false};
+    if (!warned.exchange(true)) {
+      REXSYS_WARN("Too few processor cores - scheduling will be wonky");
+    }
   }
 }
 

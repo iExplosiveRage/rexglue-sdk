@@ -205,11 +205,16 @@ void CommandProcessor::CallInThread(std::function<void()> fn) {
     CallInThreadNative(std::move(fn));
     return;
   }
-  if (pending_fns_.empty() && system::XThread::IsInThread(worker_thread_.get())) {
-    fn();
-  } else {
-    pending_fns_.push(std::move(fn));
+  // pending_fns_ is pushed from other threads while the worker pops it: under a lock (upstream rexglue SDK
+  // 3ed27f37; the native renderer path already had native_pending_mutex_, reused here).
+  {
+    std::lock_guard<std::mutex> lock(native_pending_mutex_);
+    if (!(pending_fns_.empty() && system::XThread::IsInThread(worker_thread_.get()))) {
+      pending_fns_.push(std::move(fn));
+      return;
+    }
   }
+  fn();
 }
 
 void CommandProcessor::ClearCaches() {}
@@ -264,11 +269,20 @@ void CommandProcessor::WorkerThreadMain() {
   }
 
   while (worker_running_) {
-    while (!pending_fns_.empty()) {
-      auto fn = std::move(pending_fns_.front());
-      pending_fns_.pop();
+    for (;;) {
+      std::function<void()> fn;
+      {
+        std::lock_guard<std::mutex> lock(native_pending_mutex_);
+        if (pending_fns_.empty()) break;
+        fn = std::move(pending_fns_.front());
+        pending_fns_.pop();
+      }
       fn();
     }
+    auto pending_empty = [this] {
+      std::lock_guard<std::mutex> lock(native_pending_mutex_);
+      return pending_fns_.empty();
+    };
 
     uint32_t write_ptr_index = write_ptr_index_.load();
     if (write_ptr_index == 0xBAADF00D || read_ptr_index_ == write_ptr_index) {
@@ -286,10 +300,10 @@ void CommandProcessor::WorkerThreadMain() {
         const int wait_time_ms = 5;
         rex::thread::Wait(write_ptr_index_event_.get(), true, std::chrono::milliseconds(wait_time_ms));
         write_ptr_index = write_ptr_index_.load();
-      } while (worker_running_ && pending_fns_.empty() &&
+      } while (worker_running_ && pending_empty() &&
                (write_ptr_index == 0xBAADF00D || read_ptr_index_ == write_ptr_index));
       ReturnFromWait();
-      if (!worker_running_ || !pending_fns_.empty()) {
+      if (!worker_running_ || !pending_empty()) {
         continue;
       }
     }
