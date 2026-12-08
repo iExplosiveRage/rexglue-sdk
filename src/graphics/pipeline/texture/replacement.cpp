@@ -17,6 +17,8 @@
 #include <rex/graphics/pipeline/texture/conversion.h>
 #include <rex/graphics/pipeline/texture/info.h>
 #include <rex/graphics/pipeline/texture/util.h>
+#include <rex/graphics/texture_pack_cache.h>
+#include <rex/filesystem.h>
 #include <rex/logging.h>
 #include <rex/math.h>
 #include <rex/perf/frame_rate.h>
@@ -955,6 +957,9 @@ void TextureReplacement::Rescan() {
   // Files for the premultiplied-alpha survey: up to 8 MB (quick to decode),
   // in the order of their keys (as good as random).
   std::vector<std::pair<uint64_t, std::filesystem::path>> survey_files;
+  // The listing for the pack's index and fast copy (texture_pack_cache.h).
+  std::vector<texture_pack::PackFile> pack_files;
+  estimated_pack_bytes_ = 0;
   {
     std::lock_guard<std::mutex> alpha_lock(alpha_mutex_);
     pack_alpha_ = PackAlpha::kUnknown;
@@ -1003,6 +1008,14 @@ void TextureReplacement::Rescan() {
     replacements_[hash] = p;
     std::error_code size_ec;
     const uintmax_t file_size = entry.file_size(size_ec);
+    {
+      texture_pack::PackFile file;
+      file.name = rex::path_to_utf8(p.filename());
+      file.size = size_ec ? 0 : uint64_t(file_size);
+      std::error_code time_ec;
+      file.mtime = int64_t(entry.last_write_time(time_ec).time_since_epoch().count());
+      pack_files.push_back(std::move(file));
+    }
     if (!size_ec && file_size <= (uintmax_t(8) << 20)) {
       survey_files.emplace_back(hash, p);
     }
@@ -1020,8 +1033,33 @@ void TextureReplacement::Rescan() {
     }
   }
 
-  REXLOG_INFO("TextureReplacement: {} replacement(s) indexed from {}", replacements_.size(),
-              replace_dir().string());
+  // The index gives every image's size without opening the files (thousands
+  // of them on a hard disk took ~40 s on the first lookup), and the fast copy
+  // is made in the background.
+  size_t sizes_known = 0;
+  if (texture_pack::Enabled() && !pack_files.empty()) {
+    std::unordered_map<std::string, uint64_t> file_bytes;
+    for (const auto& file : pack_files) {
+      file_bytes[file.name] = file.size;
+    }
+    texture_pack::Prepare(textures_dir_, std::move(pack_files));
+    for (const auto& [hash, path] : replacements_) {
+      const std::string name = rex::path_to_utf8(path.filename());
+      uint32_t width, height;
+      if (texture_pack::IndexedImageSize(name, width, height)) {
+        FitReplacementSize(width, height);
+        size_cache_[hash] = {width, height};
+        estimated_pack_bytes_ += uint64_t(width) * height * 4 * 4 / 3;
+        ++sizes_known;
+      } else {
+        // Not indexed yet: a PNG decodes to about 8x its file.
+        estimated_pack_bytes_ += file_bytes[name] * 8;
+      }
+    }
+  }
+
+  REXLOG_INFO("TextureReplacement: {} replacement(s) indexed from {} ({} size(s) from the index)",
+              replacements_.size(), replace_dir().string(), sizes_known);
 }
 
 size_t TextureReplacement::GetReplacementCount() const {
@@ -1209,6 +1247,17 @@ void TextureReplacement::DumpTexture(uint64_t content_hash, uint32_t width, uint
 // PNG reader (RGBA8 — via stb_image)
 // ---------------------------------------------------------------------------
 bool TextureReplacement::ReadPNG(const std::filesystem::path& path, TextureReplacementData& out) {
+  // The fast copy (texture_pack_cache.h): the same texels, decoded several
+  // times quicker.
+  {
+    uint32_t width = 0, height = 0;
+    if (texture_pack::LoadCached(rex::path_to_utf8(path.filename()), out.pixels, width, height)) {
+      out.width = width;
+      out.height = height;
+      out.mip_levels = 1;
+      return true;
+    }
+  }
   // Read the whole file into memory first so we can use stbi_load_from_memory
   // (avoids any stdio FILE* locale issues on Windows).
   std::ifstream f(path, std::ios::binary | std::ios::ate);
@@ -1592,7 +1641,12 @@ bool TextureReplacement::FixAlpha(uint64_t hash, const std::filesystem::path& pa
 TextureReplacement::LoadResult TextureReplacement::LoadReplacement(
     uint64_t hash, const std::filesystem::path& path, TextureReplacementData& out,
     bool allow_defer) const {
-  if (!DecodeFile(path, out)) {
+  const auto decode_start = std::chrono::steady_clock::now();
+  const bool decoded = DecodeFile(path, out);
+  async_burst_decode_ns_ += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now() - decode_start)
+                                         .count());
+  if (!decoded) {
     REXLOG_WARN("TextureReplacement: failed to load {}", path.filename().string());
     return LoadResult::kFailed;
   }
@@ -1811,9 +1865,11 @@ void TextureReplacement::StartPreload() const {
     return;
   }
   // A pack too big to keep decoded is loaded as it's used instead.
-  uint64_t pack_bytes = 0;
-  for (const auto& [hash, path] : replacements_) {
-    pack_bytes += DecodedSize(path);
+  uint64_t pack_bytes = estimated_pack_bytes_;
+  if (!texture_pack::Enabled()) {
+    for (const auto& [hash, path] : replacements_) {
+      pack_bytes += DecodedSize(path);
+    }
   }
   if (pack_bytes > pixel_cache_budget_) {
     REXLOG_INFO(
@@ -2073,11 +2129,22 @@ void TextureReplacement::RequestAsync(uint64_t content_hash) const {
             async_queue_.end()) {
       return;
     }
+    if (async_queue_.empty() && !async_active_ && !async_burst_count_) {
+      async_burst_start_ = std::chrono::steady_clock::now();
+      async_burst_ns_ = 0;
+      async_burst_decode_ns_ = 0;
+      const texture_pack::LoadStats stats = texture_pack::GetLoadStats();
+      async_burst_cache_loads_ = stats.loads;
+      async_burst_cache_read_ns_ = stats.read_ns;
+      async_burst_cache_decode_ns_ = stats.decode_ns;
+    }
     async_queue_.push_back(content_hash);
     if (async_threads_.empty() && !async_stop_) {
       // Normal priority: what's on screen now waits for these. Each big image
       // is also split across threads (ParallelRows).
-      for (uint32_t i = 0; i < 2; ++i) {
+      const uint32_t async_thread_count =
+          std::clamp(std::thread::hardware_concurrency() / 4, 2u, 4u);
+      for (uint32_t i = 0; i < async_thread_count; ++i) {
         rex::thread::Thread::CreationParameters params;
         params.stack_size = 1024 * 1024;
         auto thread = rex::thread::Thread::Create(params, [this]() { AsyncWorker(); });
@@ -2110,6 +2177,7 @@ void TextureReplacement::AsyncWorker() const {
         continue;
       }
       path = it->second;
+      ++async_active_;
     }
     const auto load_start = std::chrono::steady_clock::now();
     TextureReplacementData loaded;
@@ -2136,6 +2204,30 @@ void TextureReplacement::AsyncWorker() const {
         failed_cache_.insert(hash);
       }
       preload_in_progress_.erase(hash);
+      // A burst of loads (a new stage / menu) over: how long until all of
+      // its textures were there.
+      ++async_burst_count_;
+      async_burst_ns_ += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                      std::chrono::steady_clock::now() - load_start)
+                                      .count());
+      if (!--async_active_ && async_queue_.empty()) {
+        if (async_burst_count_ >= 4) {
+          const texture_pack::LoadStats stats = texture_pack::GetLoadStats();
+          REXLOG_INFO(
+              "TextureReplacement: {} replacement(s) loaded in the background in {} ms "
+              "({} ms of loading on {} thread(s): {} ms reading + decoding the files, {} from "
+              "the fast copy ({} ms reading, {} ms decoding))",
+              async_burst_count_,
+              std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now() - async_burst_start_)
+                  .count(),
+              async_burst_ns_ / 1000000, async_threads_.size(), async_burst_decode_ns_ / 1000000,
+              stats.loads - async_burst_cache_loads_,
+              (stats.read_ns - async_burst_cache_read_ns_) / 1000000,
+              (stats.decode_ns - async_burst_cache_decode_ns_) / 1000000);
+        }
+        async_burst_count_ = 0;
+      }
     }
     preload_done_.notify_all();
     if (ok && ready_callback_) {

@@ -366,6 +366,18 @@ class TextureReplacement {
   mutable std::vector<std::unique_ptr<rex::thread::Thread>> async_threads_;
   mutable std::condition_variable async_wake_;
   mutable bool async_stop_ = false;
+  // Loads being done now, and the current burst (for its log line).
+  mutable uint32_t async_active_ = 0;
+  mutable uint32_t async_burst_count_ = 0;
+  mutable uint64_t async_burst_ns_ = 0;
+  mutable std::chrono::steady_clock::time_point async_burst_start_{};
+  mutable std::atomic<uint64_t> async_burst_decode_ns_{0};
+  mutable uint64_t async_burst_cache_loads_ = 0;
+  mutable uint64_t async_burst_cache_read_ns_ = 0;
+  mutable uint64_t async_burst_cache_decode_ns_ = 0;
+  // The pack's decoded size from the index (texture_pack_cache.h), for the
+  // preload decision without reading every file's header.
+  uint64_t estimated_pack_bytes_ = 0;
   std::function<void()> ready_callback_;
   std::function<std::shared_ptr<void>(const TextureReplacementData&)> prepare_callback_;
   // Makes the upload data of an image just decoded on a loading thread.

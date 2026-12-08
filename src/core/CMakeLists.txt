@@ -20,6 +20,7 @@ add_library(rexcore OBJECT
     mutex.cpp
     ring_buffer.cpp
     string_buffer.cpp
+    texture_pack_cache.cpp
     threading.cpp
     timer_queue.cpp
     utf8.cpp
@@ -100,6 +101,7 @@ target_include_directories(rexcore PUBLIC
 target_include_directories(rexcore PRIVATE
     ${PROJECT_SOURCE_DIR}
     ${PROJECT_SOURCE_DIR}/thirdparty/cli11/include
+    ${PROJECT_SOURCE_DIR}/thirdparty/stb
 )
 
 if(APPLE)
