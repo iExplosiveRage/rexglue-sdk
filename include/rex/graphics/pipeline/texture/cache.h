@@ -618,6 +618,9 @@ class TextureCache {
   // create the texture - if it's nullptr, occasionally a recreation attempt
   // should be made.
   Texture* FindOrCreateTexture(TextureKey key);
+  // Set while the swap (frontbuffer) texture is looked up: it is never a
+  // pack's replacement (see RequestSwapTexture).
+  bool replacement_lookup_disabled_ = false;
 
   static const LoadShaderInfo& GetLoadShaderInfo(LoadShaderIndex load_shader_index) {
     assert_true(load_shader_index < kLoadShaderCount);

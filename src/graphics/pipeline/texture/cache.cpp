@@ -1617,7 +1617,7 @@ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
   uint64_t replacement_content_hash = 0;
 
   // (The program's in-memory replacements count too, with or without a pack.)
-  if (replacement_ &&
+  if (replacement_ && !replacement_lookup_disabled_ &&
       (REXCVAR_GET(texture_replace_enabled) || rex::graphics::HasTextureMemoryReplacements()) &&
       key.base_page != 0 && !key.scaled_resolve) {
     original_guest_layout = key.GetGuestLayout();

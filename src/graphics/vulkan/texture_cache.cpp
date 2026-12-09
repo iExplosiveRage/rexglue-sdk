@@ -993,8 +993,11 @@ VkImageView VulkanTextureCache::RequestSwapTexture(uint32_t& width_scaled_out,
   if (!key.is_valid || key.base_page == 0 || key.dimension != xenos::DataDimension::k2DOrStacked) {
     return nullptr;
   }
+  // Never a texture pack's replacement (see D3D12TextureCache::RequestSwapTexture).
+  replacement_lookup_disabled_ = true;
   VulkanTexture* texture = static_cast<VulkanTexture*>(FindOrCreateTexture(key));
-  if (!texture) {
+  replacement_lookup_disabled_ = false;
+  if (!texture || texture->replacement_content_hash_ != 0) {
     return VK_NULL_HANDLE;
   }
   uint32_t host_swizzle = GuestToHostSwizzle(fetch.swizzle, GetHostFormatSwizzle(key));

@@ -1632,8 +1632,16 @@ ID3D12Resource* D3D12TextureCache::RequestSwapTexture(D3D12_SHADER_RESOURCE_VIEW
   if (!key.is_valid || key.base_page == 0 || key.dimension != xenos::DataDimension::k2DOrStacked) {
     return nullptr;
   }
+  // Never a texture pack's replacement: the view below takes the guest key's
+  // format, and a replacement's resource is R8G8B8A8 at another size. Fetch
+  // constant 0 at a swap is not always a frontbuffer (a stage transition in
+  // Burst Limit swapped with a BC3 scene texture there): with its replacement
+  // resident, CreateShaderResourceView(BC3 on R8G8B8A8_TYPELESS) removed the
+  // device (DXGI_ERROR_INVALID_CALL).
+  replacement_lookup_disabled_ = true;
   D3D12Texture* texture = static_cast<D3D12Texture*>(FindOrCreateTexture(key));
-  if (texture == nullptr || !LoadTextureData(*texture)) {
+  replacement_lookup_disabled_ = false;
+  if (texture == nullptr || texture->replacement_content_hash_ != 0 || !LoadTextureData(*texture)) {
     return nullptr;
   }
   texture->MarkAsUsed();
