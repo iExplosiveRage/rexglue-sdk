@@ -11,6 +11,8 @@
 #include "peer_transport.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cstdio>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -71,21 +73,58 @@ std::string CandidateType(const std::string& sdp) {
   return sdp.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
 }
 
+// Players send their logs to others: the addresses in a line (their own and
+// the other player's) become "<ipv4 private>", "<ipv4>" or "<ipv6>".
+std::string MaskAddresses(const std::string& text) {
+  std::string out;
+  size_t i = 0;
+  const auto part = [](char c) {
+    return std::isxdigit(static_cast<unsigned char>(c)) || c == '.' || c == ':';
+  };
+  while (i < text.size()) {
+    size_t end = i;
+    while (end < text.size() && part(text[end])) {
+      ++end;
+    }
+    const bool word_before =
+        i > 0 && (std::isalnum(static_cast<unsigned char>(text[i - 1])) || text[i - 1] == '-');
+    const bool word_after = end < text.size() && std::isalpha(static_cast<unsigned char>(text[end]));
+    const std::string token = text.substr(i, end - i);
+    const auto dots = std::count(token.begin(), token.end(), '.');
+    const auto colons = std::count(token.begin(), token.end(), ':');
+    int octets[4] = {};
+    if (!word_before && !word_after && dots == 3 && colons <= 1 &&
+        std::sscanf(token.c_str(), "%d.%d.%d.%d", &octets[0], &octets[1], &octets[2], &octets[3]) == 4) {
+      const bool local = octets[0] == 10 || octets[0] == 127 || (octets[0] == 192 && octets[1] == 168) ||
+                         (octets[0] == 172 && octets[1] >= 16 && octets[1] < 32);
+      out += local ? "<ipv4 private>" : "<ipv4>";
+    } else if (!word_before && !word_after && (colons >= 3 || token.find("::") != std::string::npos)) {
+      out += "<ipv6>";
+    } else if (end > i) {
+      out += token;
+    } else {
+      out += text[end++];
+    }
+    i = end;
+  }
+  return out;
+}
+
 void JuiceLog(juice_log_level_t level, const char* message) {
   switch (level) {
     case JUICE_LOG_LEVEL_VERBOSE:
     case JUICE_LOG_LEVEL_DEBUG:
       // online_ice_log already filters; show what it lets through.
-      REXSYS_INFO("[juice] {}", message);
+      REXSYS_INFO("[juice] {}", MaskAddresses(message ? message : ""));
       break;
     case JUICE_LOG_LEVEL_INFO:
-      REXSYS_INFO("[juice] {}", message);
+      REXSYS_INFO("[juice] {}", MaskAddresses(message ? message : ""));
       break;
     case JUICE_LOG_LEVEL_WARN:
-      REXSYS_WARN("[juice] {}", message);
+      REXSYS_WARN("[juice] {}", MaskAddresses(message ? message : ""));
       break;
     default:
-      REXSYS_ERROR("[juice] {}", message);
+      REXSYS_ERROR("[juice] {}", MaskAddresses(message ? message : ""));
       break;
   }
 }
@@ -338,10 +377,10 @@ void Peer::AddRemoteCandidate(const std::string& sdp) {
     return;
   }
   if (options_.relay_only && sdp.find(" typ relay") == std::string::npos) {
-    REXSYS_INFO("[ICE] remote candidate skipped (relay only): {}", sdp);
+    REXSYS_INFO("[ICE] remote candidate skipped (relay only): {}", MaskAddresses(sdp));
     return;
   }
-  REXSYS_INFO("[ICE] remote candidate {}", sdp);
+  REXSYS_INFO("[ICE] remote candidate {}", MaskAddresses(sdp));
   juice_add_remote_candidate(agent_, sdp.c_str());
 }
 
@@ -368,8 +407,8 @@ std::string Peer::SelectedPath() {
   char remote_address[JUICE_MAX_ADDRESS_STRING_LEN] = {};
   juice_get_selected_addresses(agent_, local_address, sizeof(local_address), remote_address,
                                sizeof(remote_address));
-  return CandidateType(local) + "/" + CandidateType(remote) + " (" + local_address + " -> " +
-         remote_address + ")";
+  return CandidateType(local) + "/" + CandidateType(remote) + " (" +
+         MaskAddresses(std::string(local_address) + " -> " + remote_address) + ")";
 }
 
 void Peer::OnJuiceState(int state) {
@@ -400,10 +439,10 @@ void Peer::OnJuiceState(int state) {
 void Peer::OnJuiceCandidate(const char* sdp) {
   std::string line = sdp ? sdp : "";
   if (options_.relay_only && line.find(" typ relay") == std::string::npos) {
-    REXSYS_INFO("[ICE] local candidate not sent (relay only): {}", line);
+    REXSYS_INFO("[ICE] local candidate not sent (relay only): {}", MaskAddresses(line));
     return;
   }
-  REXSYS_INFO("[ICE] local candidate {}", line);
+  REXSYS_INFO("[ICE] local candidate {}", MaskAddresses(line));
   if (events_.on_candidate) {
     events_.on_candidate(this, std::move(line));
   }
