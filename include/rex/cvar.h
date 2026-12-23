@@ -125,6 +125,10 @@ void ApplyEnvironment();
 void FinalizeInit();
 bool IsFinalized();
 void SaveConfig(const std::filesystem::path& config_path);
+// While set, SaveConfig writes this value for the flag instead of the current
+// one (a value in use for a while only, e.g. the host's in an online session).
+void SetSavedValue(std::string_view name, std::string_view value);
+void ClearSavedValue(std::string_view name);
 
 //=============================================================================
 // Flag Registry

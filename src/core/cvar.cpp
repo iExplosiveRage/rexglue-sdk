@@ -757,6 +757,24 @@ bool IsFinalized() {
   return g_finalized;
 }
 
+namespace {
+// SetSavedValue's values; guarded by GetRegistryMutex().
+std::unordered_map<std::string, std::string>& SavedValues() {
+  static std::unordered_map<std::string, std::string> values;
+  return values;
+}
+}  // namespace
+
+void SetSavedValue(std::string_view name, std::string_view value) {
+  std::lock_guard lock(GetRegistryMutex());
+  SavedValues()[std::string(name)] = std::string(value);
+}
+
+void ClearSavedValue(std::string_view name) {
+  std::lock_guard lock(GetRegistryMutex());
+  SavedValues().erase(std::string(name));
+}
+
 void SaveConfig(const std::filesystem::path& config_path) {
   // Current persistable values: full key -> formatted TOML value.
   std::unordered_map<std::string, std::string> current;
@@ -767,7 +785,8 @@ void SaveConfig(const std::filesystem::path& config_path) {
       if (!IsPersistable(entry)) {
         continue;
       }
-      const std::string value = entry.getter();
+      const auto saved = SavedValues().find(entry.name);
+      const std::string value = saved != SavedValues().end() ? saved->second : entry.getter();
       current[entry.name] = FormatTomlValue(entry, value);
       if (value != entry.default_value) {
         non_default_order.push_back(entry.name);

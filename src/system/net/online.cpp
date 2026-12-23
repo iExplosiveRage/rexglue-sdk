@@ -47,6 +47,9 @@
 REXCVAR_DEFINE_STRING(online_lobby_url, "", "Online",
                       "Lobby WebSocket URL (ws:// or wss://.../v1/ws). Empty = LAN / VPN play only "
                       "(REX_XNET_IP / REX_XNET_SEARCH_IP).");
+REXCVAR_DEFINE_BOOL(online_keep_direct_link, true, "Online",
+                    "Host: when only the guest's connection to the lobby drops, the match goes on over the direct "
+                    "link (off: it is closed 2 s later, as before)");
 REXCVAR_DEFINE_STRING(online_mode, "auto", "Online",
                       "auto: use the lobby when online_lobby_url is set and REX_XNET_IP / "
                       "REX_XNET_SEARCH_IP are not; lobby / direct force one.")
@@ -113,6 +116,7 @@ constexpr uint32_t kVirtualBase = 0xC6120000;  // 198.18.0.0/16
 // state hashes) - builds speaking 1 don't have them.
 constexpr int kNetVersion = 2;
 constexpr uint32_t kContextGameType = 0x800A;
+constexpr int64_t kLeftPeerSilentMs = 3000;  // see WatchLeftPeer
 constexpr uint32_t kTitleContexts[] = {3, 4, 5, 6};
 constexpr char kConnectingNotice[] = "Connecting to the online lobby...";
 
@@ -327,6 +331,9 @@ class SyncLock {
     // SetFlagByName runs change callbacks under the cvar registry lock, so
     // never call it while holding ours.
     for (const auto& [name, value] : to_set) {
+      // the player's own value stays the one in the config file (a save during
+      // the session used to write the host's there, for good)
+      rex::cvar::SetSavedValue(name, saved_value(name));
       applying_ = true;
       const bool ok = rex::cvar::SetFlagByName(name, value);
       applying_ = false;
@@ -357,6 +364,7 @@ class SyncLock {
       applying_ = true;
       rex::cvar::SetFlagByName(name, value);
       applying_ = false;
+      rex::cvar::ClearSavedValue(name);
       REXSYS_WARN("[Online] {} back to your {} after the session", name, value);
     }
   }
@@ -1285,13 +1293,22 @@ class Service {
         return;
       }
       REXSYS_WARN("[Lobby] peer_left {}", peer_name_);
-      peer_left_ = true;
-      auto closing = peer_;
-      PostAt(NowMs() + 2000, [this, closing] {
-        if (closing && peer_ == closing) {
-          ClosePeer("peer left");
-        }
-      });
+      // The lobby says this when the guest leaves, but also when only the
+      // guest's lobby connection dropped for a moment: the match itself runs
+      // over the direct link, so it is closed only once that link is silent (a
+      // guest that really leaves says bye on it, ClosePeer("bye")).
+      if (REXCVAR_GET(online_keep_direct_link) && peer_ && peer_connected_) {
+        REXSYS_WARN("[OnlineLink] the match goes on while the direct link answers");
+        WatchLeftPeer(peer_, peer_->total_bytes_in(), NowMs());
+      } else {
+        peer_left_ = true;
+        auto closing = peer_;
+        PostAt(NowMs() + 2000, [this, closing] {
+          if (closing && peer_ == closing) {
+            ClosePeer("peer left");
+          }
+        });
+      }
     } else if (type == "room_closed") {
       REXSYS_WARN("[Lobby] room_closed {}", JsonString(message, "room"));
       if (guest_.active && !guest_.done) {
@@ -1446,6 +1463,7 @@ class Service {
       Post([this, id] {
         if (peer_ && peer_->id() == id && bye_peer_id_ != id) {
           bye_peer_id_ = id;
+          peer_left_ = true;  // it left on purpose: a new guest may take the seat at once
           REXSYS_WARN("[OnlineLink] bye from {}", IpString(peer_->vip()));
           auto closing = peer_;
           PostAt(NowMs() + 1000, [this, closing] {
@@ -1736,6 +1754,24 @@ class Service {
                            guest_.host_name.empty() ? "the host" : guest_.host_name, reason),
                8.0);
     ClosePeer("join failed");
+  }
+
+  // The guest is gone for the lobby: closes the link once nothing has come in
+  // on it for kLeftPeerSilentMs (both sides ping every second).
+  void WatchLeftPeer(std::shared_ptr<Peer> watched, uint64_t bytes_in, int64_t heard_ms) {
+    PostAt(NowMs() + 500, [this, watched, bytes_in, heard_ms] {
+      if (!watched || peer_ != watched) {
+        return;
+      }
+      const uint64_t bytes = watched->total_bytes_in();
+      const int64_t now = NowMs();
+      if (bytes == bytes_in && now - heard_ms >= kLeftPeerSilentMs) {
+        peer_left_ = true;
+        ClosePeer("peer left");
+        return;
+      }
+      WatchLeftPeer(watched, bytes, bytes == bytes_in ? heard_ms : now);
+    });
   }
 
   void ClosePeer(const std::string& reason) {
