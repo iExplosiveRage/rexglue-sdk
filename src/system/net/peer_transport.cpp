@@ -32,6 +32,13 @@
 #include <string>
 #include <vector>
 
+#include <rex/cvar.h>
+
+// Test tools (0 for players): once on, they follow the setting while a match runs.
+REXCVAR_DECLARE(int32_t, online_sim_latency_ms);
+REXCVAR_DECLARE(int32_t, online_sim_jitter_ms);
+REXCVAR_DECLARE(int32_t, online_sim_loss_pct);
+
 namespace rex::net::online {
 namespace {
 
@@ -882,9 +889,9 @@ void Transport::SendWire(const std::shared_ptr<Peer>& peer, std::vector<uint8_t>
   int latency, jitter, loss;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    latency = options_.sim_latency_ms;
-    jitter = options_.sim_jitter_ms;
-    loss = options_.sim_loss_pct;
+    latency = options_.sim_latency_ms ? std::max(1, REXCVAR_GET(online_sim_latency_ms)) : 0;
+    jitter = options_.sim_jitter_ms ? REXCVAR_GET(online_sim_jitter_ms) : 0;
+    loss = options_.sim_loss_pct ? REXCVAR_GET(online_sim_loss_pct) : 0;
     if (!SimWindows(options_, &delay_us)) {
       peer->CountSimDrop();
       return;
@@ -937,9 +944,9 @@ void Transport::SendWireDeferred(std::weak_ptr<Peer> peer, Peer* raw,
   int64_t delay_us = 0;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    latency = options_.sim_latency_ms;
-    jitter = options_.sim_jitter_ms;
-    loss = options_.sim_loss_pct;
+    latency = options_.sim_latency_ms ? std::max(1, REXCVAR_GET(online_sim_latency_ms)) : 0;
+    jitter = options_.sim_jitter_ms ? REXCVAR_GET(online_sim_jitter_ms) : 0;
+    loss = options_.sim_loss_pct ? REXCVAR_GET(online_sim_loss_pct) : 0;
     if (!SimWindows(options_, &delay_us)) {
       raw->CountSimDrop();
       return;

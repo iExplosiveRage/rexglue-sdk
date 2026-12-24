@@ -12,6 +12,10 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <chrono>
+#include <thread>
+
+#include <rex/cvar.h>
 #include <rex/system/guest_locks.h>
 #include <rex/filesystem/device.h>
 #include <rex/kernel/xboxkrnl/private.h>
@@ -29,6 +33,9 @@
 #include <rex/system/xthread.h>
 #include <rex/system/xtypes.h>
 #include <rex/thread/mutex.h>
+
+// Test tool: a slow disk (microseconds per KB read: 50 = 20 MB/s, 0 off).
+REXCVAR_DEFINE_INT32(io_test_us_per_kb, 0, "Debug", "Test: every file read of the game takes this many microseconds per KB longer (a slow disk)");
 
 namespace rex::kernel::xboxkrnl {
 using namespace rex::system;
@@ -217,6 +224,9 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
       result = file->Read(buffer.guest_address(), buffer_length,
                           byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : -1,
                           &bytes_read, apc_context.guest_address());
+      if (const int slow = REXCVAR_GET(io_test_us_per_kb); slow > 0) {
+        std::this_thread::sleep_for(std::chrono::microseconds(int64_t(bytes_read) / 1024 * slow));
+      }
       if (io_status_block) {
         io_status_block->status = result;
         io_status_block->information = bytes_read;
