@@ -2122,4 +2122,12 @@ uint32_t PeerRttMs() {
   return peer ? peer->rtt_ms() : 0;
 }
 
+uint32_t PeerSilentMs() {
+  if (!IsLobbyMode()) {
+    return UINT32_MAX;
+  }
+  auto peer = Transport::Get().FirstConnected();
+  return peer ? peer->silent_ms() : UINT32_MAX;
+}
+
 }  // namespace rex::net::online

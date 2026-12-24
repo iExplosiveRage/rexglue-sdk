@@ -292,7 +292,7 @@ bool StartDebugTurnServer(uint16_t port) {
 // ---------------------------------------------------------------------- Peer
 
 Peer::Peer(uint64_t id, PeerOptions options, Events events)
-    : id_(id), options_(std::move(options)), events_(std::move(events)) {
+    : id_(id), options_(std::move(options)), events_(std::move(events)), last_in_ms_(NowUs() / 1000) {
   window_.assign(kWindowBits / 64, 0);
 }
 
@@ -534,12 +534,17 @@ Peer::Stats Peer::TakeStats() {
   return stats;
 }
 
+uint32_t Peer::silent_ms() const {
+  return uint32_t(std::clamp<int64_t>(NowUs() / 1000 - last_in_ms_.load(std::memory_order_relaxed), 0, UINT32_MAX));
+}
+
 void Peer::OnWire(const uint8_t* data, size_t size) {
   if (size < 1) {
     return;
   }
   bytes_in_.fetch_add(size);
   total_bytes_in_.fetch_add(size);
+  last_in_ms_.store(NowUs() / 1000, std::memory_order_relaxed);
   if (data[0] == 1) {
     if (size < 9) {
       return;

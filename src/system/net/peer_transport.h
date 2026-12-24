@@ -115,6 +115,8 @@ class Peer : public std::enable_shared_from_this<Peer> {
   }
   uint64_t total_bytes_out() const { return total_bytes_out_.load(); }
   uint64_t total_bytes_in() const { return total_bytes_in_.load(); }
+  /// Milliseconds since the last datagram from the peer (or since the peer was made).
+  uint32_t silent_ms() const;
   /// True when the selected pair uses a TURN relay on either side: fewer
   /// duplicate copies there (relay bandwidth is paid).
   bool relay_path() const { return relay_path_.load(); }
@@ -145,6 +147,7 @@ class Peer : public std::enable_shared_from_this<Peer> {
   std::atomic<uint64_t> out_frames_{0}, copies_{0}, in_unique_{0}, dup_{0}, old_{0};
   std::atomic<uint64_t> sim_dropped_{0}, send_errors_{0};
   std::atomic<uint64_t> bytes_out_{0}, bytes_in_{0}, total_bytes_out_{0}, total_bytes_in_{0};
+  std::atomic<int64_t> last_in_ms_;
   std::atomic<bool> relay_path_{false};
   std::atomic<uint64_t> not_up_{0};
   std::atomic<uint32_t> rtt_ms_{0};
