@@ -888,6 +888,11 @@ class Service {
         "noinfo={}) in {} ms",
         rooms.size(), results.size(), full, locked, mismatch, own, same_vip, no_info,
         NowMs() - start);
+    if (rooms.empty()) {
+      // The lobby only lists rooms of the same version: a friend who hosts with
+      // an older or newer one is simply not there.
+      PostNotice("No open rooms on your version. Both players need the same version of the game.", 8.0);
+    }
     return results;
   }
 
