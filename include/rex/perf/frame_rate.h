@@ -46,6 +46,8 @@ bool IsLatencyWindowOpen();
 void LatencyLog(const char* event, uint64_t a = 0, uint64_t b = 0);
 // Guest VdSwap calls (the guest thread's end of a frame), for the probe.
 uint64_t RecordGuestVdSwap();
+// Called after every guest VdSwap, on its thread (the game measures its pictures with it); nullptr = off.
+void SetGuestVdSwapHook(void (*hook)());
 uint64_t GetGuestVdSwapCount();
 
 // Guest frontbuffer size (before resolution scaling) of the latest swap.

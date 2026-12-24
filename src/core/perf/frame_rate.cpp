@@ -98,9 +98,20 @@ void LatencyLog(const char* event, uint64_t a, uint64_t b) {
               g_present_count.load(std::memory_order_relaxed));
 }
 
+namespace {
+std::atomic<void (*)()> g_guest_vdswap_hook{nullptr};
+}
+
+void SetGuestVdSwapHook(void (*hook)()) {
+  g_guest_vdswap_hook.store(hook, std::memory_order_release);
+}
+
 uint64_t RecordGuestVdSwap() {
   const uint64_t index = g_guest_vdswap_count.fetch_add(1, std::memory_order_relaxed) + 1;
   LatencyLog("vdswap");
+  if (auto* hook = g_guest_vdswap_hook.load(std::memory_order_acquire)) {
+    hook();
+  }
   return index;
 }
 
