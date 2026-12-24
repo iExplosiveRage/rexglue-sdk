@@ -55,8 +55,7 @@ REXCVAR_DEFINE_STRING(online_mode, "auto", "Online",
                       "REX_XNET_SEARCH_IP are not; lobby / direct force one.")
     .allowed({"auto", "lobby", "direct"});
 REXCVAR_DEFINE_STRING(online_name, "", "Online",
-                      "Your name for the lobby and the game (1-15 letters). Empty = the Windows "
-                      "\"Player\".");
+                      "Your name for the lobby and the game (1-15 letters). Empty = \"Player\".");
 REXCVAR_DEFINE_STRING(online_version, "", "Online",
                       "Test override of the version string rooms must match (empty = the build's).");
 REXCVAR_DEFINE_INT32(online_redundancy, 2, "Online",
