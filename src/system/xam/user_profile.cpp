@@ -27,7 +27,7 @@ UserProfile::UserProfile() {
   // if non-zero, it prevents the user from playing the game.
   // "You do not have permissions to perform this operation."
   xuid_ = 0xB13EBABEBABEBABE;
-  // online_name, else the OS user name (shown to the other player online).
+  // online_name, else "Player" (shown to the other player online).
   name_ = rex::net::online::PlayerName();
 
   // https://cs.rin.ru/forum/viewtopic.php?f=38&t=60668&hilit=gfwl+live&start=195

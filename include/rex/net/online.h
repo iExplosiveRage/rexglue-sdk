@@ -46,8 +46,8 @@ std::string LobbyVersion();
 /// them until the session is deleted.
 void SetSyncedCvars(std::vector<std::string> names);
 
-/// The player's name: the cvar online_name, else the OS user name (printable
-/// ASCII, at most 15 characters), else "Player". Used as the gamertag and the
+/// The player's name: the cvar online_name, else "Player" (printable
+/// ASCII, at most 15 characters). Used as the gamertag and the
 /// lobby name.
 std::string PlayerName();
 

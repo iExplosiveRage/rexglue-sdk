@@ -56,7 +56,7 @@ REXCVAR_DEFINE_STRING(online_mode, "auto", "Online",
     .allowed({"auto", "lobby", "direct"});
 REXCVAR_DEFINE_STRING(online_name, "", "Online",
                       "Your name for the lobby and the game (1-15 letters). Empty = the Windows "
-                      "user name.");
+                      "\"Player\".");
 REXCVAR_DEFINE_STRING(online_version, "", "Online",
                       "Test override of the version string rooms must match (empty = the build's).");
 REXCVAR_DEFINE_INT32(online_redundancy, 2, "Online",
@@ -1948,16 +1948,8 @@ void SetSyncedCvars(std::vector<std::string> names) {
 
 std::string PlayerName() {
   std::string name = Printable(REXCVAR_GET(online_name), 15);
-  if (name.empty()) {
-    for (const char* variable : {"USERNAME", "USER"}) {
-      if (const char* value = std::getenv(variable); value && *value) {
-        name = Printable(value, 15);
-        if (!name.empty()) {
-          break;
-        }
-      }
-    }
-  }
+  // Never the OS account name: it is often a person's real name, and this one
+  // is shown to other players and written to the log.
   return name.empty() ? "Player" : name;
 }
 
