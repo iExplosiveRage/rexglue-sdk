@@ -89,6 +89,11 @@ class InputSystem : public system::IInputSystem {
   /// Whether the last input any player gave (a button, a stick or a trigger)
   /// came from the keyboard rather than a controller. Any thread.
   bool LastInputWasKeyboard() const { return last_input_keyboard_.load(std::memory_order_relaxed); }
+  /// The same for one guest user: whether that player's last input came from the keyboard.
+  bool LastInputWasKeyboard(uint32_t user_index) const {
+    return user_index < kMaxGuestUsers &&
+           user_last_input_keyboard_[user_index].load(std::memory_order_relaxed);
+  }
 
  private:
   using JoystickValue = std::pair<uint16_t, uint16_t>;
@@ -120,6 +125,7 @@ class InputSystem : public system::IInputSystem {
   std::bitset<kMaxGuestUsers> connected_users_;
   uint32_t last_used_user_ = 0;
   std::atomic<bool> last_input_keyboard_{false};
+  std::array<std::atomic<bool>, kMaxGuestUsers> user_last_input_keyboard_ = {};
   // {left, right} stick maxima, scaling the deadzone percentages.
   std::array<std::pair<JoystickValue, JoystickValue>, kMaxGuestUsers> user_max_joystick_value_ = {};
 

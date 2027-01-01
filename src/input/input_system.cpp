@@ -382,6 +382,9 @@ X_RESULT InputSystem::GetStateForUI(uint32_t user_index, X_INPUT_STATE* out_stat
     // stand-in never gives input).
     if (info && !IsNeutral(state.gamepad) && (info->keyboard || !info->synthetic)) {
       last_input_keyboard_.store(info->keyboard, std::memory_order_relaxed);
+      if (user_index < kMaxGuestUsers) {
+        user_last_input_keyboard_[user_index].store(info->keyboard, std::memory_order_relaxed);
+      }
     }
     if (!any) {
       merged = state;
@@ -417,6 +420,7 @@ X_RESULT InputSystem::GetStateForUI(uint32_t user_index, X_INPUT_STATE* out_stat
     if (now_ms < injected_until_ms_[user_index]) {
       // Automation stands in for a controller.
       last_input_keyboard_.store(false, std::memory_order_relaxed);
+      user_last_input_keyboard_[user_index].store(false, std::memory_order_relaxed);
       merged.gamepad.buttons =
           static_cast<uint16_t>(uint16_t(merged.gamepad.buttons) | injected_buttons_[user_index]);
       merged.gamepad.left_trigger = std::max<uint8_t>(uint8_t(merged.gamepad.left_trigger),

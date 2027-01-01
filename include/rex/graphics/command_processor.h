@@ -134,6 +134,11 @@ class CommandProcessor : public system::INativeGpu {
   // Native renderer (gpu_native_renderer, latched in Initialize): guest threads
   // run the command buffer themselves (command_processor_native.cpp).
   bool native_mode() const { return native_mode_; }
+  // Native renderer: the game's frames whose draws have all been run - counted
+  // at the Swap call, in order with the draws (its XE_SWAP is handled later).
+  uint64_t native_frames_ended() const {
+    return native_frames_ended_.load(std::memory_order_acquire);
+  }
   bool WaitUntilReady() override;
   bool ExecuteScope(uint32_t physical, uint32_t dwords, system::NativeScopeResult* result,
                     const system::NativeRegisterWrite* writes, uint32_t write_count) override;
@@ -340,6 +345,7 @@ class CommandProcessor : public system::INativeGpu {
   // XE_SWAPs scopes left for the ring / XE_SWAPs the drains ran (SwapPending).
   std::atomic<uint64_t> native_swaps_queued_{0};
   std::atomic<uint64_t> native_swaps_done_{0};
+  std::atomic<uint64_t> native_frames_ended_{0};
   std::mutex native_stats_mutex_;
   system::NativeGpuStats native_stats_;
 

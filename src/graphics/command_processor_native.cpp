@@ -383,6 +383,7 @@ bool CommandProcessor::ExecuteScope(uint32_t physical, uint32_t dwords,
         flush_run(pos);
         if ((header >> 30) == 3 && ((header >> 8) & 0x7F) == PM4_XE_SWAP) {
           native_swaps_queued_.fetch_add(1, std::memory_order_release);
+          native_frames_ended_.fetch_add(1, std::memory_order_release);
         }
         if (r.left_packets < 4) {
           r.left_headers[r.left_packets * 2] = header;

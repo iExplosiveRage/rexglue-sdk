@@ -216,6 +216,10 @@ class D3D12Dlss {
   // The end of the current frame (at its swap, or at the next frame's first
   // scene draw): the history, the jitter and the LOD bias for the next one.
   void FinishFrame();
+  // The number of the game's frame the draws are of now.
+  uint64_t GuestFrame() const;
+  // The end of one of the game's frames: how many scenes it had.
+  void EndGuestFrame();
   // Makes a picture the current frame's (nothing in it yet).
   void StartPicture(uint32_t picture_index);
   // The picture to compose at a swap (see ComposeUpscaledOutput), or -1.
@@ -335,6 +339,19 @@ class D3D12Dlss {
   std::array<float, 16> frame_camera_{};
   bool frame_camera_valid_ = false;
   std::set<std::string> hud_invalid_logged_;
+  // Frames of several scenes (Burst Limit's split screen of both faces: each
+  // one is a 3D scene of its own, put together at the end). Each of them is
+  // handed over, but the upscaler may only see the last one - the whole
+  // picture - and without a history: no single camera fits it. How many there
+  // will be is known from the game's frame before.
+  static constexpr uint32_t kMaxGuestFrameScenes = 16;
+  uint64_t guest_frame_ = 0;
+  bool guest_frame_ended_ = false;
+  uint32_t guest_frame_scenes_ = 0;
+  // Scenes in the game's last frame if there was more than one, else 0.
+  uint32_t multiple_scenes_ = 0;
+  // Swaps handled (the frame number without the native renderer).
+  uint64_t swaps_handled_ = 0;
   // dlss_debug_log counters of this frame.
   uint32_t debug_scene_draws_ = 0;
   uint32_t debug_late_scene_draws_ = 0;

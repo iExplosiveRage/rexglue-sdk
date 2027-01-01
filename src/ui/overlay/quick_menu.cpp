@@ -1150,18 +1150,22 @@ void QuickMenuDialog::OnDraw(ImGuiIO& io) {
   // Section tabs, LB / RB - smaller when they wouldn't fit (a wide font).
   {
     float size = 24.0f * u;
+    float gap = 28.0f * u;
     {
-      float tabs = 0.0f;
+      float text = 0.0f;
       for (const QuickMenuSection& tab : config_.sections) {
-        tabs += TextSize(size, tab.title).x + 28.0f * u;
+        text += TextSize(size, tab.title).x;
       }
       const float chips = TextSize(18.0f * u, ShoulderName(false)).x +
                           TextSize(18.0f * u, ShoulderName(true)).x + 60.0f * u;
       const float room = content_right - content_left - chips;
-      if (tabs > room && tabs > 0.0f) {
-        size *= room / tabs;
+      if (text + gap * float(section_count) > room && text > 0.0f) {
+        // Closer together first, so the text stays as big as it can.
+        gap = 14.0f * u;
+        size *= std::min(1.0f, (room - gap * float(section_count)) / text);
       }
     }
+    const float tab_pad = std::min(12.0f * u, gap * 0.5f);
     const float chip_size = 18.0f * u;
     auto draw_chip = [&](float x, std::string_view text) {
       const ImVec2 text_size = TextSize(chip_size, text);
@@ -1181,8 +1185,8 @@ void QuickMenuDialog::OnDraw(ImGuiIO& io) {
       const ImVec2 tab_max(x + text_size.x + 6.0f * u, y + 44.0f * u);
       const bool active = size_t(i) == section_;
       if (active && theme.tab_pill.a) {
-        draw_list->AddRectFilled(ImVec2(x - 12.0f * u, y + 2.0f * u),
-                                 ImVec2(x + text_size.x + 12.0f * u, y + 40.0f * u),
+        draw_list->AddRectFilled(ImVec2(x - tab_pad, y + 2.0f * u),
+                                 ImVec2(x + text_size.x + tab_pad, y + 40.0f * u),
                                  color(theme.tab_pill), 19.0f * u);
       }
       // No shadow on the pill: dark text on a light fill.
@@ -1190,7 +1194,7 @@ void QuickMenuDialog::OnDraw(ImGuiIO& io) {
       if (active && theme.tab_pill.a) {
         g_text_shadow = 0;
       }
-      DrawText(draw_list, size, ImVec2(x, y + 6.0f * u),
+      DrawText(draw_list, size, ImVec2(x, y + 21.0f * u - text_size.y * 0.5f),
                active ? (theme.tab_pill.a ? color(theme.tab_pill_text) : color(theme.tab_active))
                       : color(theme.tab),
                title);
@@ -1208,7 +1212,7 @@ void QuickMenuDialog::OnDraw(ImGuiIO& io) {
         std::vector<size_t> shown = ShownItems(config_.sections[section_]);
         selected_item_ = shown.empty() ? 0 : shown.front();
       }
-      x += text_size.x + 28.0f * u;
+      x += text_size.x + gap;
     }
     draw_chip(x - 10.0f * u, ShoulderName(true));
   }

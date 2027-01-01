@@ -802,7 +802,26 @@ void D3D12Dlss::OnSceneDraw(const float* constants_c0_c3) {
   if (!IsEnabled()) {
     return;
   }
-  if (frame_scene_taken_) {
+  const uint64_t guest_frame = GuestFrame();
+  // (The limit: should the frame number ever not go on.)
+  const bool same_guest_frame =
+      guest_frame == guest_frame_ && guest_frame_scenes_ < kMaxGuestFrameScenes;
+  if (!same_guest_frame) {
+    guest_frame_ = guest_frame;
+    if (!guest_frame_ended_) {
+      EndGuestFrame();
+    }
+    guest_frame_ended_ = false;
+  }
+  if (frame_scene_taken_ && same_guest_frame && picture().hud_state != HudState::kMirroring) {
+    // Another scene of the same frame: no picture of its own to present.
+    if (DebugLogging()) {
+      REXGPU_INFO("DLSSDBG f{} another scene of the game's frame {} ({} so far)", debug_frame_,
+                  guest_frame, guest_frame_scenes_);
+    }
+    FinishFrame();
+    StartPicture(picture_);
+  } else if (frame_scene_taken_) {
     // While the HUD is still mirrored, a depth-tested draw of the same frame
     // (it can't be mirrored).
     if (picture().hud_state == HudState::kMirroring) {
@@ -862,6 +881,20 @@ void D3D12Dlss::OnSceneDraw(const float* constants_c0_c3) {
   }
 }
 
+uint64_t D3D12Dlss::GuestFrame() const {
+  return command_processor_.native_mode() ? command_processor_.native_frames_ended()
+                                          : swaps_handled_;
+}
+
+void D3D12Dlss::EndGuestFrame() {
+  const uint32_t multiple_scenes = guest_frame_scenes_ > 1 ? guest_frame_scenes_ : 0;
+  if (multiple_scenes != multiple_scenes_ && DebugLogging()) {
+    REXGPU_INFO("DLSSDBG f{}: {} scenes in the game's frame", debug_frame_, guest_frame_scenes_);
+  }
+  multiple_scenes_ = multiple_scenes;
+  guest_frame_scenes_ = 0;
+}
+
 bool D3D12Dlss::WantsScene() const {
   return frame_scene_drawn_ && !frame_scene_taken_ && IsEnabled();
 }
@@ -879,6 +912,10 @@ D3D12_RESOURCE_STATES D3D12Dlss::ProcessScene(ID3D12Resource* color, ID3D12Resou
       scene_valid_height_ ? std::min(scene_valid_height_, height) : height;
   scene_valid_width_ = 0;
   scene_valid_height_ = 0;
+  ++guest_frame_scenes_;
+  if (multiple_scenes_ ? guest_frame_scenes_ != multiple_scenes_ : guest_frame_scenes_ > 1) {
+    return color_state;
+  }
 #if defined(REX_HAS_DLSS) || defined(REX_HAS_FSR_SDK)
   const Backend backend = SelectBackend();
   if (!width || !height || backend == Backend::kNone) {
@@ -1092,6 +1129,9 @@ D3D12_RESOURCE_STATES D3D12Dlss::ProcessScene(ID3D12Resource* color, ID3D12Resou
         }
       }
     }
+  }
+  if (multiple_scenes_) {
+    inputs_constants.has_motion = 0;
   }
   if (!inputs_constants.has_motion) {
     reset = true;
@@ -1790,7 +1830,9 @@ void D3D12Dlss::FinishFrame() {
   // wobble. Upscaling wants more phases: 8 * (output / render)^2.
   const bool enabled = IsEnabled();
   const Picture& pic = picture();
-  if (frame_processed_ && enabled && REXCVAR_GET(dlss_jitter)) {
+  // Nor in frames of several scenes, which have no history.
+  const bool several_scenes = multiple_scenes_ || guest_frame_scenes_ > 1;
+  if (frame_processed_ && enabled && !several_scenes && REXCVAR_GET(dlss_jitter)) {
     uint32_t phases = kMinJitterPhases;
     if (pic.upscaled_frame && pic.render_width) {
       float ratio = float(pic.hud_width) / float(pic.render_width);
@@ -1815,7 +1857,7 @@ void D3D12Dlss::FinishFrame() {
   // guide 3.5; texture_lod_bias adds to it). Without the -1, at 4K Quality the
   // stage's rock and grass textures stayed visibly softer than with DLAA.
   lod_bias_ = 0;
-  if (pic.upscaled_frame && enabled && pic.render_width && pic.hud_width) {
+  if (pic.upscaled_frame && enabled && !several_scenes && pic.render_width && pic.hud_width) {
     lod_bias_ = int32_t(
         std::lround((std::log2(double(pic.render_width) / double(pic.hud_width)) - 1.0) * 32.0));
   }
@@ -1839,6 +1881,7 @@ void D3D12Dlss::FinishFrame() {
 }
 
 bool D3D12Dlss::EndFrame() {
+  ++swaps_handled_;
   uint64_t completed_submission = command_processor_.GetCompletedSubmission();
   std::erase_if(resources_to_release_, [completed_submission](const auto& resource) {
     return resource.first <= completed_submission;
@@ -1899,6 +1942,10 @@ bool D3D12Dlss::EndFrame() {
     // complete (a swap without a new frame shows it again).
     const bool upscaled = picture().upscaled_frame;
     picture_presented_ = upscaled ? int32_t(picture_) : -1;
+    if (!guest_frame_ended_) {
+      EndGuestFrame();
+      guest_frame_ended_ = true;
+    }
     FinishFrame();
     StartPicture(upscaled ? (picture_ + 1) % kPictureCount : picture_);
   } else {
